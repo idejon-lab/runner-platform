@@ -1,6 +1,6 @@
 # Dedicated development runner platform
 
-Local, unreleased source for the dedicated single-node **amd64 K3s** development runner. Enrollment registers a repository-scoped ARC scale set with **zero capacity**. Nothing in this repository enables runner jobs. No cloud or host changes have been executed from this workspace.
+Published MIT-licensed source for the dedicated single-node **amd64 K3s** development runner. Enrollment registers a repository-scoped ARC scale set with **zero capacity**. Nothing in this repository enables runner jobs. This source has not deployed or mutated cloud/host state; administrator bootstrap resources exist, but the management foundation remains empty.
 
 ## Installation contract
 
