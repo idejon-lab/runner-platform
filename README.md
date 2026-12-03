@@ -1,0 +1,42 @@
+# Dedicated development runner platform
+
+Local, unreleased source for the dedicated single-node **amd64 K3s** development runner. Enrollment registers a repository-scoped ARC scale set with **zero capacity**. Nothing in this repository enables runner jobs. No cloud or host changes have been executed from this workspace.
+
+## Installation contract
+
+The first foundation pass installs the checksum-pinned K3s binary, enables Kubernetes secret encryption and verifies node readiness with enrollment absent. After WireGuard recovery, administrator approval of the vault private endpoint, App seeding and the separate temporary read grant, a second reviewed foundation plan updates the existing VM extension without replacing the VM. It downloads a nonsecret bundle from authenticated Azure Blob using the enrollment UAMI, verifies the whole archive SHA-256 before safe extraction, then runs the internal one-shot systemd enrollment worker. The Blob endpoint is publicly reachable; anonymous blob access is disabled. This worker has no inbound HTTP endpoint.
+
+`bin/bootstrap-runner.sh /etc/idejon-lab/enrollment.json` is reviewed host content for that bootstrap/remediation pipeline, not a command to execute on the workstation. It installs ARC from local chart archives, reads the exact administrator-seeded App secret version using the enrollment UAMI, and sends the key to Kubernetes over stdin. The key never enters Terraform, custom data, Helm values, subprocess arguments or public logs. Kubernetes retains the standard Secret reference initially; key rotation and cluster backups remain operational responsibilities.
+
+The worker validates the exact public configuration schema in [the example](config/enrollment.example.json). Placeholder identities, image digests, commit and secret version deliberately fail validation. The secret value is JSON with exactly `github_app_id`, `github_app_installation_id` and `github_app_private_key`.
+
+The App is owned by `idejon-lab`, installed only on `platform-execution`; `githubConfigUrl` registers runners at that private repository. For repository-scoped ARC, GitHub documents repository Administration write and Metadata read permissions. This avoids exposing a runner to public pull requests or relying on paid organization runner-group restrictions. See [GitHub authentication guidance](https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/authenticate-to-the-api).
+
+## Bundle and supply chain
+
+`src/bundle.py` builds the bundle **offline** from clean committed source, reviewed Linux amd64 Helm and two reviewed ARC chart archives. It binds the actual Git HEAD into the manifest; enrollment compares that with the configured source commit. It requires a separately reviewed JSON lock mapping `bin/helm`, `charts/controller.tgz`, `charts/runners.tgz` to their SHA-256 digests. Acquire the exact releases from the publishers, verify signatures/checksums and compatibility, then review the lock before building. The builder does not select a latest version or download executables. Its stdout contains only the resulting bundle digest and size.
+
+```sh
+python3 src/bundle.py --helm /path/to/linux-amd64/helm \
+  --controller-chart /path/to/gha-runner-scale-set-controller.tgz \
+  --runner-chart /path/to/gha-runner-scale-set.tgz \
+  --lock /path/to/reviewed-input-sha256.json --output build/runner-bootstrap.tgz
+```
+
+Publish only after source/security review, into the dedicated authenticated bootstrap artifact container. Pass the exact Blob URL plus resulting archive hash to foundation. Never use SAS tokens, private keys or credentials in bundle URLs. Chart versions and controller image must be compatible; image digests are mandatory. The custom `terraform-runner` image still needs a reviewed build, pinned base/toolchain and a Linux smoke test. It must contain `/home/runner/run.sh`, Node for JavaScript Actions, Terraform, Git and required shell tools, and support UID 1001. No image is claimed to exist yet.
+
+## Isolation and activation gate
+
+Controller and runner namespaces are separate with restricted Pod Security admission. Jobs receive no Kubernetes API token, host network, host mounts, Docker socket or privileged container mode. Job egress permits DNS and public HTTPS, excludes IMDS/link-local, Azure platform IP, loopback and private address ranges. Private environment destination exceptions are a later reviewed network-policy change. K3s network-policy enforcement and actual IMDS denial require live tests; static policy tests alone do not establish isolation.
+
+Installation writes a nonsecret root-only receipt under `/var/lib/idejon-lab/enrollment.json`, records the last vault-token expiry, and installs `minRunners: 0`, `maxRunners: 0`. The receipt explicitly says `installed-zero-capacity-unverified` and `github_registration_verified: false`: Helm readiness does not establish external ARC registration. A pinned-chart-specific live registration/listener check is still required. GitHub documents zero min/max as draining capacity in [ARC scale-set configuration](https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/deploy-runner-scale-sets).
+
+Before a smoke runner can be enabled, the administrator must revoke the enrollment secret-read assignment, verify inherited/group/custom roles and RBAC vault mode, publish authoritative evidence into the protected bootstrap proof container, and allow authorization propagation / existing bearer-token expiry. A trusted activation adapter must validate that evidence against the live target and verify private-repository-only registration, no residual bootstrap read capability, and job network isolation. **That activation adapter and live checks are pending; this source intentionally has no capacity-enabling switch.** A local `verified: true` file is never authority. The private executor remains disabled until these gates and its private Terraform root exist.
+
+## Verification
+
+```sh
+python3 -m unittest discover -s tests -v
+```
+
+Ten offline tests cover malicious tar paths/types, reviewed input hashes, source-commit binding, exact config admission, zero-capacity values, job isolation, secret tenant/version binding, server-side Secret delivery, and suppression of sensitive subprocess output. Credential-free GitHub CI runs these checks when published. No Helm render, Kubernetes deployment, GitHub registration, network isolation or Azure authorization test has run. No SemVer release tag should be issued until the example/installation proof and required checks are green. Single-node operation explicitly accepts downtime. ARM64 remains a later pool.

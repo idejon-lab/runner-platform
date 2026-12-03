@@ -1,0 +1,19 @@
+name: Credential-free runner source checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tests -v
+      - run: python3 -m py_compile src/*.py
+      - run: bash -n bin/bootstrap-runner.sh
+# No Azure credentials, OIDC, host mutation, runner jobs or artifact publishing.

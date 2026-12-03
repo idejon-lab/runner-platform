@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "tenant_id": "00000000-0000-0000-0000-000000000000",
+  "enrollment_client_id": "00000000-0000-0000-0000-000000000000",
+  "vault_uri": "https://REPLACE.vault.azure.net",
+  "secret_name": "arc-github-app",
+  "secret_version": "REPLACE_WITH_EXACT_VERSION",
+  "github_owner": "idejon-lab",
+  "execution_repository": "platform-execution",
+  "controller_namespace": "arc-systems",
+  "runner_namespace": "arc-runners",
+  "pool_name": "alz-mgmt-dev",
+  "controller_image": "ghcr.io/actions/gha-runner-scale-set-controller:REPLACE_VERSION@sha256:REPLACE",
+  "runner_image": "ghcr.io/idejon-lab/terraform-runner@sha256:REPLACE",
+  "source_commit": "REPLACE_WITH_40_HEX_COMMIT"
+}

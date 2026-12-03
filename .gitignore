@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+build/
+*.local.json
+*.pem
+*.key
+*.tgz
+!tests/fixtures/*.tgz
