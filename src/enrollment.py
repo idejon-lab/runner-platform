@@ -97,6 +97,8 @@ def app_secret(config):
     if response.get("id", "").lower() != expected_id.lower():
         raise ValueError("unexpected secret version")
     secret = json.loads(response["value"])
+    if set(APP_KEYS) <= set(secret) and not set(PULL_KEYS) <= set(secret):
+        raise ValueError("secret version lacks registry keys; seed a new version and update secret_version")
     if set(secret) != set(APP_KEYS + PULL_KEYS):
         raise ValueError("invalid App secret schema")
     if not all(re.fullmatch(r"[1-9][0-9]*", str(secret[key])) for key in ("github_app_id", "github_app_installation_id")):
@@ -164,7 +166,7 @@ def manifests(config):
 
 
 def secret_documents(secret, namespace):
-    """The vault secret becomes two Kubernetes Secrets so ARC never sees the registry token."""
+    """The vault secret becomes two Kubernetes Secrets. Job pods get neither mounted; ARC components in the runner namespace may still be able to read them."""
     registry = secret["registry_username"] + ":" + secret["registry_token"]
     dockerconfig = {"auths": {"ghcr.io": {"username": secret["registry_username"],
                                           "password": secret["registry_token"],

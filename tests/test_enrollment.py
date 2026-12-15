@@ -81,7 +81,10 @@ class EnrollmentTests(unittest.TestCase):
         claims = base64.urlsafe_b64encode(json.dumps({"tid": config()["tenant_id"]}).encode()).decode().rstrip("=")
         token = {"access_token": "header." + claims + ".signature", "resource": "https://vault.azure.net", "expires_on": "1"}
         for key, value in (("registry_token", "github_pat_" + "A" * 40), ("registry_token", "ghp_short"),
-                           ("registry_username", "bad user"), ("registry_username", "")):
+                           ("registry_token", "ghs_" + "A" * 36), ("registry_token", "ghp_" + "A" * 36 + "\n"),
+                           ("registry_token", 12345), ("registry_username", 7),
+                           ("registry_username", "bad user"), ("registry_username", ""),
+                           ("registry_username", "a" * 40), ("extra_key", "x")):
             with self.subTest(key=key, value=value):
                 secret = fake_secret()
                 secret[key] = value
@@ -103,6 +106,9 @@ class EnrollmentTests(unittest.TestCase):
         auths = json.loads(pull["stringData"][".dockerconfigjson"])["auths"]
         self.assertEqual(set(auths), {"ghcr.io"})
         self.assertEqual(base64.b64decode(auths["ghcr.io"]["auth"]).decode(), "pull-user:ghp_" + "A" * 36)
+        self.assertEqual({d["metadata"]["namespace"] for d in (arc, pull)}, {"arc-runners"})
+        docker = json.loads(pull["stringData"][".dockerconfigjson"])["auths"]["ghcr.io"]
+        self.assertEqual((docker["username"], docker["password"]), ("pull-user", "ghp_" + "A" * 36))
         _, runners = e.values(config())
         self.assertEqual(runners["template"]["spec"]["imagePullSecrets"], [{"name": "ghcr-pull"}])
         self.assertNotIn("ghp_", json.dumps(runners))
