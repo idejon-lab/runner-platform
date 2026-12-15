@@ -3,8 +3,8 @@
 set -euxo pipefail
 test "$(id -u)" = 1001
 test -x /home/runner/run.sh
-# The image logs to stdout, so the version is the last line.
-test "$(/home/runner/bin/Runner.Listener --version | tail -n 1)" = "$1"
+# The image also logs to stdout, so look for the line that is exactly the version.
+/home/runner/bin/Runner.Listener --version | grep -Fx "$1" >/dev/null
 terraform version -json | jq -e --arg want "$2" '.terraform_version == $want'
 for tool in git python3 curl jq unzip bash tar; do command -v "$tool" >/dev/null; done
 for node in /home/runner/externals/node*/bin/node; do "$node" --version; done
