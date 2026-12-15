@@ -1,6 +1,6 @@
 # Tool runner for the alz-mgmt-dev ARC scale set (linux/amd64 only).
 # Inherits /home/runner/run.sh, Node for JavaScript actions, Git, curl, jq and unzip.
-FROM mcr.microsoft.com/dotnet/runtime-deps:8.0-noble AS terraform
+FROM mcr.microsoft.com/dotnet/runtime-deps:10.0-noble AS terraform
 # TERRAFORM_VERSION must match platform-configs/toolchain.json.
 ARG TERRAFORM_VERSION=1.17.2
 ARG TERRAFORM_SHA256=e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
