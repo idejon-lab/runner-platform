@@ -23,7 +23,19 @@ python3 src/bundle.py --helm /path/to/linux-amd64/helm \
   --lock /path/to/reviewed-input-sha256.json --output build/runner-bootstrap.tgz
 ```
 
-Publish only after source/security review, into the dedicated authenticated bootstrap artifact container. Pass the exact Blob URL plus resulting archive hash to foundation. Never use SAS tokens, private keys or credentials in bundle URLs. Chart versions and controller image must be compatible; image digests are mandatory. The custom `terraform-runner` image still needs a reviewed build, pinned base/toolchain and a Linux smoke test. It must contain `/home/runner/run.sh`, Node for JavaScript Actions, Terraform, Git and required shell tools, and support UID 1001. No image is claimed to exist yet.
+Publish only after source/security review, into the dedicated authenticated bootstrap artifact container. Pass the exact Blob URL plus resulting archive hash to foundation. Never use SAS tokens, private keys or credentials in bundle URLs. Chart versions and controller image must be compatible; image digests are mandatory. The custom `terraform-runner` image is described below.
+
+## Runner image
+
+[`image/Dockerfile`](image/Dockerfile) extends the digest-pinned upstream Actions runner with a checksum-verified Terraform and Python, and removes the runner user's `sudo` and `docker` group membership. Ubuntu packages are not version-pinned, so two builds of one commit can differ; deploy by digest only.
+
+Pull requests build the image and run `image/smoke-test.sh`. To publish, run the **Runner image** workflow on `main`. It tests again, pushes to GHCR, attests provenance and prints the `runner_image=...@sha256:` value for the enrollment configuration. A new GHCR package is private: after the first publish, set its visibility to public, because the cluster pulls without registry credentials. Verify a digest with:
+
+```sh
+gh attestation verify oci://ghcr.io/idejon-lab/terraform-runner@sha256:DIGEST --repo idejon-lab/runner-platform
+```
+
+Upgrade the runner base at least every 30 days (Dependabot proposes the change), then publish and update the enrollment digest.
 
 ## Isolation and activation gate
 

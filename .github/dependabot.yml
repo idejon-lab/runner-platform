@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # GitHub stops sending jobs to runners that fall more than 30 days behind.
+  - package-ecosystem: docker
+    directory: /image
+    schedule:
+      interval: weekly
