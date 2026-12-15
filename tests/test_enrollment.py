@@ -22,6 +22,12 @@ def config():
             "source_commit": "c" * 40}
 
 
+def fake_secret():
+    return {"github_app_id": "123", "github_app_installation_id": "456",
+            "github_app_private_key": "-----BEGIN RSA PRIVATE KEY-----\nFAKE",
+            "registry_username": "pull-user", "registry_token": "ghp_" + "A" * 36}
+
+
 class EnrollmentTests(unittest.TestCase):
     def test_valid_nonsecret_config(self):
         self.assertEqual(e.validate(config()), config())
@@ -59,8 +65,7 @@ class EnrollmentTests(unittest.TestCase):
     def test_secret_version_and_tenant_bound(self):
         claims = base64.urlsafe_b64encode(json.dumps({"tid": config()["tenant_id"]}).encode()).decode().rstrip("=")
         token = {"access_token": "header." + claims + ".signature", "resource": "https://vault.azure.net", "expires_on": "1234567890"}
-        secret = {"github_app_id": "123", "github_app_installation_id": "456",
-                  "github_app_private_key": "-----BEGIN RSA PRIVATE KEY-----\nFAKE"}
+        secret = fake_secret()
         response = {"id": config()["vault_uri"] + "/secrets/arc-github-app/" + "a" * 32, "value": json.dumps(secret)}
         with patch.object(e, "get_json", side_effect=[token, response]) as get:
             actual, expires = e.app_secret(config())
@@ -71,6 +76,36 @@ class EnrollmentTests(unittest.TestCase):
         with patch.object(e, "get_json", side_effect=[token, response]):
             with self.assertRaises(ValueError):
                 e.app_secret(config())
+
+    def test_registry_credential_must_be_a_classic_token(self):
+        claims = base64.urlsafe_b64encode(json.dumps({"tid": config()["tenant_id"]}).encode()).decode().rstrip("=")
+        token = {"access_token": "header." + claims + ".signature", "resource": "https://vault.azure.net", "expires_on": "1"}
+        for key, value in (("registry_token", "github_pat_" + "A" * 40), ("registry_token", "ghp_short"),
+                           ("registry_username", "bad user"), ("registry_username", "")):
+            with self.subTest(key=key, value=value):
+                secret = fake_secret()
+                secret[key] = value
+                response = {"id": config()["vault_uri"] + "/secrets/arc-github-app/" + "a" * 32, "value": json.dumps(secret)}
+                with patch.object(e, "get_json", side_effect=[token, response]):
+                    with self.assertRaises(ValueError):
+                        e.app_secret(config())
+        secret = fake_secret()
+        del secret["registry_token"]
+        response = {"id": config()["vault_uri"] + "/secrets/arc-github-app/" + "a" * 32, "value": json.dumps(secret)}
+        with patch.object(e, "get_json", side_effect=[token, response]):
+            with self.assertRaises(ValueError):
+                e.app_secret(config())
+
+    def test_pull_credential_is_kept_out_of_the_arc_secret_and_used_by_job_pods(self):
+        arc, pull = e.secret_documents(fake_secret(), "arc-runners")
+        self.assertEqual(set(arc["stringData"]), set(e.APP_KEYS))
+        self.assertEqual(pull["type"], "kubernetes.io/dockerconfigjson")
+        auths = json.loads(pull["stringData"][".dockerconfigjson"])["auths"]
+        self.assertEqual(set(auths), {"ghcr.io"})
+        self.assertEqual(base64.b64decode(auths["ghcr.io"]["auth"]).decode(), "pull-user:ghp_" + "A" * 36)
+        _, runners = e.values(config())
+        self.assertEqual(runners["template"]["spec"]["imagePullSecrets"], [{"name": "ghcr-pull"}])
+        self.assertNotIn("ghp_", json.dumps(runners))
 
     def test_commands_never_include_secret_arguments_and_suppress_errors(self):
         from subprocess import CompletedProcess

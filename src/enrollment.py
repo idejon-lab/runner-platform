@@ -26,6 +26,9 @@ import uuid
 ROOT = Path("/opt/idejon-lab")
 KUBECONFIG = "/etc/rancher/k3s/k3s.yaml"
 SECRET = "arc-github-app"
+PULL_SECRET = "ghcr-pull"
+APP_KEYS = ("github_app_id", "github_app_installation_id", "github_app_private_key")
+PULL_KEYS = ("registry_username", "registry_token")
 KEYS = {"schema_version", "tenant_id", "enrollment_client_id", "vault_uri", "secret_name",
         "secret_version", "github_owner", "execution_repository", "controller_namespace",
         "runner_namespace", "pool_name", "controller_image", "runner_image", "source_commit"}
@@ -94,13 +97,17 @@ def app_secret(config):
     if response.get("id", "").lower() != expected_id.lower():
         raise ValueError("unexpected secret version")
     secret = json.loads(response["value"])
-    if set(secret) != {"github_app_id", "github_app_installation_id", "github_app_private_key"}:
+    if set(secret) != set(APP_KEYS + PULL_KEYS):
         raise ValueError("invalid App secret schema")
     if not all(re.fullmatch(r"[1-9][0-9]*", str(secret[key])) for key in ("github_app_id", "github_app_installation_id")):
         raise ValueError("invalid App identifiers")
     key = secret["github_app_private_key"]
     if not isinstance(key, str) or not key.startswith(("-----BEGIN RSA PRIVATE KEY-----", "-----BEGIN PRIVATE KEY-----")):
         raise ValueError("invalid App private key")
+    # Classic personal access token (read:packages): GHCR accepts no App or fine-grained token.
+    if not (isinstance(secret["registry_username"], str) and re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})", secret["registry_username"])
+            and isinstance(secret["registry_token"], str) and re.fullmatch(r"ghp_[A-Za-z0-9]{36}", secret["registry_token"])):
+        raise ValueError("invalid registry credential")
     return secret, int(token["expires_on"])
 
 
@@ -156,6 +163,18 @@ def manifests(config):
     return [namespace(config["controller_namespace"]), namespace(ns), sa, policy]
 
 
+def secret_documents(secret, namespace):
+    """The vault secret becomes two Kubernetes Secrets so ARC never sees the registry token."""
+    registry = secret["registry_username"] + ":" + secret["registry_token"]
+    dockerconfig = {"auths": {"ghcr.io": {"username": secret["registry_username"],
+                                          "password": secret["registry_token"],
+                                          "auth": base64.b64encode(registry.encode()).decode()}}}
+    return [{"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": {
+                "name": SECRET, "namespace": namespace}, "stringData": {key: str(secret[key]) for key in APP_KEYS}},
+            {"apiVersion": "v1", "kind": "Secret", "type": "kubernetes.io/dockerconfigjson", "metadata": {
+                "name": PULL_SECRET, "namespace": namespace}, "stringData": {".dockerconfigjson": json.dumps(dockerconfig)}}]
+
+
 def values(config):
     repo, tag = config["controller_image"].split(":", 1)
     controller = {"image": {"repository": repo, "tag": tag}, "replicaCount": 1,
@@ -172,6 +191,7 @@ def values(config):
                  "containers": [{"name": "listener", "securityContext": security()}]}},
                "template": {"metadata": {"labels": {"idejon-lab/role": "runner-job"}}, "spec": {
                  "serviceAccountName": "terraform-job", "automountServiceAccountToken": False,
+                 "imagePullSecrets": [{"name": PULL_SECRET}],
                  "hostNetwork": False, "hostPID": False, "hostIPC": False,
                  "securityContext": {"runAsUser": 1001, "runAsGroup": 1001, "fsGroup": 1001,
                                      "seccompProfile": {"type": "RuntimeDefault"}},
@@ -217,9 +237,8 @@ def install(config, root=ROOT):
     for document in manifests(config):
         apply(document)
     secret, expires = app_secret(config)
-    apply({"apiVersion": "v1", "kind": "Secret", "type": "Opaque", "metadata": {
-        "name": SECRET, "namespace": config["runner_namespace"]}, "stringData": {
-        key: str(value) for key, value in secret.items()}})
+    for document in secret_documents(secret, config["runner_namespace"]):
+        apply(document)
     del secret
     controller, runners = values(config)
     runtime = Path("/run/idejon-lab")
