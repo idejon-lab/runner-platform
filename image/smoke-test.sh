@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside the built image, under the same user and restrictions as a runner pod.
-set -euo pipefail
+set -euxo pipefail
 test "$(id -u)" = 1001
 test -x /home/runner/run.sh
 test "$(/home/runner/bin/Runner.Listener --version)" = "$1"
