@@ -52,6 +52,8 @@ class GateTests(unittest.TestCase):
         self.assertEqual(gate_run("open", fake), 0)
         self.assertEqual(gate_run("close", fake), 0)
         self.assertEqual(fake.scaled, ["1", "0"])
+        # Helm compares the two numbers, so both must be set on the command line.
+        self.assertIn("--set minRunners=0 --set maxRunners=", gate.SCALE)
 
     def test_verify_never_changes_capacity(self):
         fake = Fake()

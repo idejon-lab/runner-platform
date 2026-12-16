@@ -41,7 +41,7 @@ echo enforce=$($K get namespace {NAMESPACE} -o jsonpath='{{.metadata.labels.pod-
 SCALE = """
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 /opt/idejon-lab/bin/helm upgrade {pool} /opt/idejon-lab/charts/runners.tgz -n {namespace} \\
-  --reuse-values --set maxRunners={count} --wait --timeout 180s >/dev/null 2>&1 && echo scaled=yes || echo scaled=no
+  --reuse-values --set minRunners=0 --set maxRunners={count} --wait --timeout 180s >/dev/null 2>&1 && echo scaled=yes || echo scaled=no
 echo max=$({kubectl} get autoscalingrunnersets -n {namespace} {pool} -o jsonpath='{{.spec.maxRunners}}')
 """
 
