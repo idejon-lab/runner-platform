@@ -43,7 +43,19 @@ Controller and runner namespaces are separate with restricted Pod Security admis
 
 Installation writes a nonsecret root-only receipt under `/var/lib/idejon-lab/enrollment.json`, records the last vault-token expiry, and installs `minRunners: 0`, `maxRunners: 0`. The receipt explicitly says `installed-zero-capacity-unverified` and `github_registration_verified: false`: Helm readiness does not establish external ARC registration. A pinned-chart-specific live registration/listener check is still required. GitHub documents zero min/max as draining capacity in [ARC scale-set configuration](https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/deploy-runner-scale-sets).
 
-Before a smoke runner can be enabled, the administrator must revoke the enrollment secret-read assignment, verify inherited/group/custom roles and RBAC vault mode, publish authoritative evidence into the protected bootstrap proof container, and allow authorization propagation / existing bearer-token expiry. A trusted activation adapter must validate that evidence against the live target and verify private-repository-only registration, no residual bootstrap read capability, and job network isolation. **That activation adapter and live checks are pending; this source intentionally has no capacity-enabling switch.** A local `verified: true` file is never authority. The private executor remains disabled until these gates and its private Terraform root exist.
+### Activation gate
+
+`src/gate.py` is run by the operator from a workstation with `az` and `gh` signed in. It is never run by a job.
+
+```sh
+python3 src/gate.py verify   # read-only
+python3 src/gate.py open     # verify, then allow exactly one runner
+python3 src/gate.py close    # back to zero
+```
+
+`open` refuses unless, at the time of the run: the runner host has one identity whose only role is artifact read; no role reaches the App secret; the vault uses RBAC with public access disabled; the execution repository is private with forking disabled; and the cluster shows a running, registered listener with the job network policy, token-free service account and restricted pod security. It reads no local receipt.
+
+This replaces the earlier plan to authenticate a published revocation report from `bootstrap-proofs`: for a single operator, checking the live state is the authority. Checks cannot see roles inherited from management groups that the operator has no permission to list. Run the `Runner acceptance` workflow in `platform-execution` after `open`, and `close` unless it passes. A capacity change survives reboots.
 
 ## Verification
 
