@@ -1,6 +1,6 @@
 # Dedicated development runner platform
 
-Published MIT-licensed source for the dedicated single-node **amd64 K3s** development runner. Enrollment registers a repository-scoped ARC scale set with **zero capacity**. Nothing in this repository enables runner jobs. This source has not deployed or mutated cloud/host state; administrator bootstrap resources exist, but the management foundation remains empty.
+Published MIT-licensed source for the dedicated single-node **amd64 K3s** development runner. Enrollment registers a repository-scoped ARC scale set with **zero capacity**. Nothing in this repository enables runner jobs. The foundation has run the enrollment step successfully at zero capacity; cluster health and GitHub registration have not been independently verified.
 
 ## Installation contract
 
@@ -51,4 +51,4 @@ Before a smoke runner can be enabled, the administrator must revoke the enrollme
 python3 -m unittest discover -s tests -v
 ```
 
-Ten offline tests cover malicious tar paths/types, reviewed input hashes, source-commit binding, exact config admission, zero-capacity values, job isolation, secret tenant/version binding, server-side Secret delivery, and suppression of sensitive subprocess output. Credential-free GitHub CI runs these checks when published. No Helm render, Kubernetes deployment, GitHub registration, network isolation or Azure authorization test has run. No SemVer release tag should be issued until the example/installation proof and required checks are green. Single-node operation explicitly accepts downtime. ARM64 remains a later pool.
+Offline tests cover malicious tar paths/types, reviewed input hashes, source-commit binding, exact config admission, zero-capacity values, job isolation, secret tenant/version binding, server-side Secret delivery, and suppression of sensitive subprocess output. Credential-free GitHub CI runs these checks when published. Tests run offline. GitHub registration, network isolation and negative authorization tests have not run. No SemVer release tag should be issued until the example/installation proof and required checks are green. Single-node operation explicitly accepts downtime. ARM64 remains a later pool.
