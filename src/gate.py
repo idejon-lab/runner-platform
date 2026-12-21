@@ -4,6 +4,8 @@
 """Activation gate for the development runner. Run by the operator, never by a job.
 
   verify  read-only live checks
+  egress  apply the reviewed job egress policy (adds the state storage exception);
+          no capacity change. Checks everything except the policy itself first.
   open    verify, then allow exactly ONE runner
   close   return to zero capacity (no preconditions)
 
@@ -11,9 +13,12 @@ Nothing is trusted from local files or receipts: every check reads Azure, GitHub
 or the cluster at the time of the run.
 """
 import argparse
+import base64
 import json
 import subprocess
 import sys
+
+import enrollment
 
 PROJECT = "idejon-lab"
 MANAGEMENT_RG = f"rg-{PROJECT}-management"
@@ -34,6 +39,7 @@ echo scale_set_id=$($K get autoscalingrunnersets -n {NAMESPACE} {POOL} -o jsonpa
 echo min=$($K get autoscalingrunnersets -n {NAMESPACE} {POOL} -o jsonpath='{{.spec.minRunners}}')
 echo max=$($K get autoscalingrunnersets -n {NAMESPACE} {POOL} -o jsonpath='{{.spec.maxRunners}}')
 echo netpol=$($K get networkpolicy -n {NAMESPACE} runner-job-egress -o jsonpath='{{.metadata.name}}')
+echo egress_b64=$($K get networkpolicy -n {NAMESPACE} runner-job-egress -o jsonpath='{{.spec.egress}}' | base64 -w0)
 echo automount=$($K get serviceaccount -n {NAMESPACE} terraform-job -o jsonpath='{{.automountServiceAccountToken}}')
 echo enforce=$($K get namespace {NAMESPACE} -o jsonpath='{{.metadata.labels.pod-security\\.kubernetes\\.io/enforce}}')
 """
@@ -45,6 +51,15 @@ export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 echo max=$({kubectl} get autoscalingrunnersets -n {namespace} {pool} -o jsonpath='{{.spec.maxRunners}}')
 """
 
+# The document is the reviewed policy from enrollment.py, as one JSON line. A
+# quoted heredoc keeps the shell from expanding anything inside it.
+APPLY_EGRESS = """
+K="{kubectl}"
+$K apply --server-side --field-manager={manager} -f - <<'JSON' >/dev/null 2>&1 && echo applied=yes || echo applied=no
+{document}
+JSON
+"""
+
 
 def run(args):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -52,6 +67,22 @@ def run(args):
     if result.returncode:
         raise RuntimeError(f"{args[0]} {args[1]} {args[2]} failed: {result.stderr.strip()[:300]}")
     return result.stdout
+
+
+def run_checks(checks, report):
+    passed = True
+    for name, ok in checks:
+        report(f"{'PASS' if ok else 'FAIL'}  {name}")
+        passed = passed and ok
+    return passed
+
+
+def live_egress(state):
+    """The live spec.egress list, or None when absent or unreadable."""
+    try:
+        return json.loads(base64.b64decode(state.get("egress_b64", ""))) or None
+    except ValueError:
+        return None
 
 
 class Live:
@@ -93,8 +124,7 @@ class Live:
         yield "execution repository is private", repo.get("private") is True
         yield "execution repository forking disabled", repo.get("allow_forking") is False
 
-    def cluster_checks(self):
-        state = self.on_runner(PROBE)
+    def cluster_checks(self, state):
         yield "listener running", state.get("listener") == "Running"
         yield "scale set registered with GitHub", state.get("scale_set_id", "").isdigit()
         yield "no idle runners", state.get("min") == "0"
@@ -103,13 +133,32 @@ class Live:
         yield "job service account token off", state.get("automount") == "false"
         yield "restricted pod security enforced", state.get("enforce") == "restricted"
 
+    def egress_checks(self, state):
+        live = live_egress(state)
+        yield (f"state storage exception {enrollment.STATE_CIDR} TCP 443 present"
+               " (run 'gate.py egress' if FAIL)"), enrollment.STATE_STORAGE_RULE in (live or [])
+        # Exact equality: any other destination, including a private one, fails.
+        yield ("job egress rules equal the reviewed policy (no other destinations)",
+               live == enrollment.job_egress_policy(NAMESPACE)["spec"]["egress"])
+
     def verify(self, report=print):
-        passed = True
-        for group in (self.identity_checks, self.repository_checks, self.cluster_checks):
-            for name, ok in group():
-                report(f"{'PASS' if ok else 'FAIL'}  {name}")
-                passed = passed and ok
-        return passed
+        state = self.on_runner(PROBE)
+        return run_checks([*self.identity_checks(), *self.repository_checks(),
+                           *self.cluster_checks(state), *self.egress_checks(state)], report)
+
+    def egress(self, report=print):
+        # Policy checks are skipped here: this command is what makes them pass.
+        state = self.on_runner(PROBE)
+        if not run_checks([*self.identity_checks(), *self.repository_checks(), *self.cluster_checks(state)], report):
+            return False
+        document = json.dumps(enrollment.job_egress_policy(NAMESPACE))
+        applied = self.on_runner(APPLY_EGRESS.format(kubectl=KUBECTL, manager=enrollment.FIELD_MANAGER,
+                                                     document=document))
+        if applied.get("applied") != "yes":
+            raise RuntimeError("egress policy apply was not accepted by the cluster")
+        if not run_checks(self.egress_checks(self.on_runner(PROBE)), report):
+            raise RuntimeError("egress policy not confirmed by read-back")
+        return True
 
     def scale(self, count):
         state = self.on_runner(SCALE.format(pool=POOL, namespace=NAMESPACE, count=count, kubectl=KUBECTL))
@@ -119,7 +168,7 @@ class Live:
 
 def main(argv=None, live=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=("verify", "open", "close"))
+    parser.add_argument("action", choices=("verify", "egress", "open", "close"))
     parser.add_argument("--subscription", help="defaults to the current az account")
     args = parser.parse_args(argv)
     try:
@@ -129,6 +178,12 @@ def main(argv=None, live=None):
         if args.action == "close":
             live.scale(0)
             print("Capacity closed (maxRunners=0).")
+            return 0
+        if args.action == "egress":
+            if not live.egress():
+                print("REFUSED: checks failed; job egress policy unchanged.", file=sys.stderr)
+                return 2
+            print("Job egress policy confirmed by read-back (state storage exception only). Capacity unchanged.")
             return 0
         if not live.verify():
             print("REFUSED: checks failed; capacity unchanged.", file=sys.stderr)
