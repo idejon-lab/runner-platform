@@ -39,7 +39,7 @@ Upgrade the runner base at least every 30 days (Dependabot proposes the change),
 
 ## Isolation and activation gate
 
-Controller and runner namespaces are separate with restricted Pod Security admission. Jobs receive no Kubernetes API token, host network, host mounts, Docker socket or privileged container mode. Job egress permits DNS and public HTTPS, excludes IMDS/link-local, Azure platform IP, loopback and private address ranges. Private environment destination exceptions are a later reviewed network-policy change. K3s network-policy enforcement and actual IMDS denial require live tests; static policy tests alone do not establish isolation.
+Controller and runner namespaces are separate with restricted Pod Security admission. Jobs receive no Kubernetes API token, host network, host mounts, Docker socket or privileged container mode. Job egress permits DNS and public HTTPS, excludes IMDS/link-local, Azure platform IP, loopback and private address ranges. The source adds one private exception, TCP 443 to `10.64.2.5/32` (the environment Terraform state storage private endpoint), as a separate rule; the vault endpoint `10.64.2.4` stays blocked. That exception is not yet applied to the live cluster and has not been live-tested; `gate.py egress` applies it to an enrolled cluster. K3s network-policy enforcement and actual IMDS denial require live tests; static policy tests alone do not establish isolation.
 
 Installation writes a nonsecret root-only receipt under `/var/lib/idejon-lab/enrollment.json`, records the last vault-token expiry, and installs `minRunners: 0`, `maxRunners: 0`. The receipt explicitly says `installed-zero-capacity-unverified` and `github_registration_verified: false`: Helm readiness does not establish external ARC registration. A pinned-chart-specific live registration/listener check is still required. GitHub documents zero min/max as draining capacity in [ARC scale-set configuration](https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/deploy-runner-scale-sets).
 
@@ -49,11 +49,16 @@ Installation writes a nonsecret root-only receipt under `/var/lib/idejon-lab/enr
 
 ```sh
 python3 src/gate.py verify   # read-only
+python3 src/gate.py egress   # apply the reviewed job egress policy, read it back; no capacity change
 python3 src/gate.py open     # verify, then allow exactly one runner
 python3 src/gate.py close    # back to zero
 ```
 
-`open` refuses unless, at the time of the run: the runner host has one identity whose only role is artifact read; no role reaches the App secret; the vault uses RBAC with public access disabled; the execution repository is private with forking disabled; and the cluster shows a running, registered listener with the job network policy, token-free service account and restricted pod security. It reads no local receipt.
+`egress` exists because the policy is installed at enrollment and enrollment does not re-run. It checks identity, repository and cluster health first, refuses if any fail, then applies the policy built by `src/enrollment.py` (the same function enrollment uses) with server-side apply and reads the live `runner-job-egress` back. Running it again is a no-op that still reports success. It never changes `maxRunners`.
+
+`verify` and `open` require the live egress rules to equal the reviewed policy exactly. Until `egress` has been run on a cluster, they fail with a FAIL line naming the missing `10.64.2.5/32` TCP 443 exception.
+
+`open` refuses unless, at the time of the run: the runner host has one identity whose only role is artifact read; no role reaches the App secret; the vault uses RBAC with public access disabled; the execution repository is private with forking disabled; and the cluster shows a running, registered listener with the job network policy equal to the reviewed policy (including the state storage exception), token-free service account and restricted pod security. It reads no local receipt.
 
 This replaces the earlier plan to authenticate a published revocation report from `bootstrap-proofs`: for a single operator, checking the live state is the authority. Checks cannot see roles inherited from management groups that the operator has no permission to list. Run the `Runner acceptance` workflow in `platform-execution` after `open`, and `close` unless it passes. A capacity change survives reboots.
 

@@ -61,6 +61,21 @@ class EnrollmentTests(unittest.TestCase):
         self.assertIn("169.254.0.0/16", excluded)
         self.assertIn("10.0.0.0/8", excluded)
         self.assertEqual(policy["egress"][1]["ports"], [{"protocol": "TCP", "port": 443}])
+        self.assertEqual(excluded, ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16",
+                                    "127.0.0.0/8", "100.64.0.0/10", "168.63.129.16/32"])
+
+    def test_only_exception_is_the_state_storage_endpoint(self):
+        policy = e.manifests(config())[-1]
+        self.assertEqual(policy["spec"]["egress"][2], {"to": [{"ipBlock": {"cidr": "10.64.2.5/32"}}],
+                                                       "ports": [{"protocol": "TCP", "port": 443}]})
+        self.assertEqual(len(policy["spec"]["egress"]), 3)
+        self.assertNotIn("10.64.2.4", json.dumps(policy))
+
+    def test_policy_builder_is_shared_by_manifests_and_gate(self):
+        import gate
+        self.assertEqual(e.manifests(config())[-1], e.job_egress_policy("arc-runners"))
+        self.assertEqual(gate.enrollment.job_egress_policy("arc-runners")["spec"]["egress"],
+                         e.manifests(config())[-1]["spec"]["egress"])
 
     def test_secret_version_and_tenant_bound(self):
         claims = base64.urlsafe_b64encode(json.dumps({"tid": config()["tenant_id"]}).encode()).decode().rstrip("=")

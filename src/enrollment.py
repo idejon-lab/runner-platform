@@ -27,6 +27,11 @@ ROOT = Path("/opt/idejon-lab")
 KUBECONFIG = "/etc/rancher/k3s/k3s.yaml"
 SECRET = "arc-github-app"
 PULL_SECRET = "ghcr-pull"
+FIELD_MANAGER = "idejon-lab-enrollment"
+# The only private destination job pods may reach: the private endpoint of the environment
+# Terraform state storage account. Shared with gate.py, which applies and verifies it.
+STATE_CIDR = "10.64.2.5/32"
+STATE_STORAGE_RULE = {"to": [{"ipBlock": {"cidr": STATE_CIDR}}], "ports": [{"protocol": "TCP", "port": 443}]}
 APP_KEYS = ("github_app_id", "github_app_installation_id", "github_app_private_key")
 PULL_KEYS = ("registry_username", "registry_token")
 KEYS = {"schema_version", "tenant_id", "enrollment_client_id", "vault_uri", "secret_name",
@@ -131,7 +136,7 @@ def kubectl(*args, data=None):
 def apply(document):
     # Server-side apply avoids serializing the App key a second time in the
     # client-side last-applied-configuration annotation.
-    return kubectl("apply", "--server-side", "--field-manager=idejon-lab-enrollment", "-f", "-", data=json.dumps(document))
+    return kubectl("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "-f", "-", data=json.dumps(document))
 
 
 def namespace(name):
@@ -145,12 +150,12 @@ def security():
             "capabilities": {"drop": ["ALL"]}, "seccompProfile": {"type": "RuntimeDefault"}}
 
 
-def manifests(config):
-    ns = config["runner_namespace"]
+def job_egress_policy(ns):
     # Jobs have no Kubernetes token/RBAC, Docker socket, privileged mode or host mounts.
-    # Link-local, control plane and all private networks are excluded initially. Private
-    # environment destinations are a later explicit policy change with connectivity tests.
-    policy = {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {
+    # Link-local, control plane and private networks are excluded by the broad rule. The
+    # state storage endpoint is the single exception, as its own rule. gate.py reuses this
+    # function to apply the same policy to an enrolled cluster and to verify it.
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {
         "name": "runner-job-egress", "namespace": ns}, "spec": {
         "podSelector": {"matchLabels": {"idejon-lab/role": "runner-job"}},
         "policyTypes": ["Ingress", "Egress"], "ingress": [], "egress": [
@@ -159,10 +164,15 @@ def manifests(config):
              "ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]},
             {"to": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "172.16.0.0/12",
               "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8", "100.64.0.0/10", "168.63.129.16/32"]}}],
-             "ports": [{"protocol": "TCP", "port": 443}]}]}}
+             "ports": [{"protocol": "TCP", "port": 443}]},
+            json.loads(json.dumps(STATE_STORAGE_RULE))]}}
+
+
+def manifests(config):
+    ns = config["runner_namespace"]
     sa = {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "terraform-job", "namespace": ns},
           "automountServiceAccountToken": False}
-    return [namespace(config["controller_namespace"]), namespace(ns), sa, policy]
+    return [namespace(config["controller_namespace"]), namespace(ns), sa, job_egress_policy(ns)]
 
 
 def secret_documents(secret, namespace):
