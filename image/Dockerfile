@@ -10,7 +10,7 @@ RUN apt-get update \
     && echo "${TERRAFORM_SHA256}  /tmp/terraform.zip" | sha256sum -c - \
     && unzip /tmp/terraform.zip terraform -d /out
 
-FROM ghcr.io/actions/actions-runner:2.339.0@sha256:10b27a808cadac719f97ba54e0aad3f97de2809fae33a9d7c0e7173147952359
+FROM ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f
 LABEL org.opencontainers.image.source="https://github.com/idejon-lab/runner-platform" \
       org.opencontainers.image.description="Terraform tool runner for the idejon-lab ARC scale set" \
       org.opencontainers.image.licenses="MIT"
